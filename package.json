@@ -30,7 +30,8 @@
     "url": "git+https://github.com/faizkhairi/envguard.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.test.*"
   ],
   "engines": {
     "node": ">=18"
