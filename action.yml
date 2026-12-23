@@ -1,0 +1,105 @@
+name: envguard
+description: Audit environment variables and write the findings as a SARIF file for GitHub code scanning.
+author: Faiz Khairi
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  path:
+    description: Directory to audit, relative to the workspace.
+    required: false
+    default: '.'
+  args:
+    description: Extra envguard options, for example --include-builtins.
+    required: false
+    default: ''
+  sarif-file:
+    description: Where to write the SARIF file.
+    required: false
+    default: envguard.sarif
+  fail-on-findings:
+    description: Fail the step when envguard exits 1 (missing variables or secret-shaped example values). The SARIF file is written first either way.
+    required: false
+    default: 'false'
+  version:
+    description: >-
+      envguard version to run from npm. Empty (the default) runs the version
+      that matches this action's ref. Use "source" to build and run the
+      action's own checked-out code instead of the npm package.
+    required: false
+    default: ''
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF file that was written.
+    value: ${{ steps.run.outputs.sarif-file }}
+  exit-code:
+    description: envguard's exit code (0 no errors, 1 missing variables or secret-shaped example values).
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build envguard from source
+      if: inputs.version == 'source'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --no-audit --no-fund
+        npm run build
+
+    - name: Run envguard
+      id: run
+      shell: bash
+      env:
+        ENVGUARD_ACTION_PATH: ${{ github.action_path }}
+        ENVGUARD_PATH: ${{ inputs.path }}
+        ENVGUARD_ARGS: ${{ inputs.args }}
+        ENVGUARD_SARIF_FILE: ${{ inputs.sarif-file }}
+        ENVGUARD_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        ENVGUARD_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        if [ "$ENVGUARD_VERSION" = "source" ]; then
+          cmd=(node "$ENVGUARD_ACTION_PATH/dist/cli.js")
+        else
+          version="$ENVGUARD_VERSION"
+          if [ -z "$version" ]; then
+            version="$(node -p "require(process.argv[1]).version" "$ENVGUARD_ACTION_PATH/package.json")"
+          fi
+          cmd=(npx --yes "@faizkhairi/envguard@$version")
+        fi
+
+        mkdir -p "$(dirname "$ENVGUARD_SARIF_FILE")"
+
+        set +e
+        # Word splitting of ENVGUARD_ARGS is intended: it holds CLI options.
+        # shellcheck disable=SC2086
+        "${cmd[@]}" "$ENVGUARD_PATH" --format sarif $ENVGUARD_ARGS > "$ENVGUARD_SARIF_FILE"
+        code=$?
+        set -e
+
+        if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+          echo "::error::envguard failed with exit code $code"
+          exit "$code"
+        fi
+
+        # Fail early if the output is not a SARIF log
+        if ! node -e '
+          const log = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+          if (log.version !== "2.1.0" || !Array.isArray(log.runs)) process.exit(1)
+          console.log(`envguard: ${log.runs[0].results.length} finding(s) written to ${process.argv[1]}`)
+        ' "$ENVGUARD_SARIF_FILE" 2>/dev/null; then
+          echo "::error::envguard did not write a SARIF 2.1.0 log to $ENVGUARD_SARIF_FILE. SARIF output needs an envguard release that supports --format sarif."
+          exit 1
+        fi
+
+        echo "sarif-file=$ENVGUARD_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+        if [ "$code" -eq 1 ] && [ "$ENVGUARD_FAIL_ON_FINDINGS" = "true" ]; then
+          echo "::error::envguard found missing variables or secret-shaped values in example env files"
+          exit 1
+        fi
