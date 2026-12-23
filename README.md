@@ -1,6 +1,6 @@
 # envguard
 
-Zero-dependency CLI to audit environment variables -- find missing, unused, and undocumented env vars across your codebase.
+Zero-dependency CLI to audit environment variables: find missing, unused, and undocumented env vars across your codebase.
 
 ## Install
 
