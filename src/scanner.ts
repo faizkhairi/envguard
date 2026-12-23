@@ -25,11 +25,14 @@ const ENV_PATTERNS: RegExp[] = [
   // Python: os.environ['VAR_NAME'] or os.getenv('VAR_NAME') or os.environ.get('VAR_NAME')
   /os\.environ\[['"]([A-Z][A-Z0-9_]*)['"]\]/g,
   /os\.(?:getenv|environ\.get)\(['"]([A-Z][A-Z0-9_]*)['"]/g,
-  // Docker/YAML: ${VAR_NAME} (only in yaml/yml/toml)
-  /\$\{([A-Z][A-Z0-9_]*)\}/g,
   // Go: os.Getenv("VAR_NAME")
   /os\.Getenv\(['"]([A-Z][A-Z0-9_]*)['"]\)/g,
 ]
+
+// Docker Compose, YAML and TOML: ${VAR_NAME}. Only read in these files: in
+// JavaScript and TypeScript, ${...} is template literal syntax, not an env var.
+const INTERPOLATION_PATTERN = /\$\{([A-Z][A-Z0-9_]*)\}/g
+const INTERPOLATION_EXTENSIONS = new Set(['.yaml', '.yml', '.toml'])
 
 // Built-in env vars to ignore (not user-defined)
 const BUILTIN_VARS = new Set([
@@ -125,7 +128,11 @@ function scanFile(
     if (content[i] === '\n') lineStarts.push(i + 1)
   }
 
-  for (const pattern of ENV_PATTERNS) {
+  const patterns = INTERPOLATION_EXTENSIONS.has(extname(filePath))
+    ? [...ENV_PATTERNS, INTERPOLATION_PATTERN]
+    : ENV_PATTERNS
+
+  for (const pattern of patterns) {
     // Reset regex state
     pattern.lastIndex = 0
     let match: RegExpExecArray | null

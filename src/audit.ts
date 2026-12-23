@@ -57,6 +57,10 @@ function envLocation(file: EnvFile, varName: string): IssueLocation[] {
  * - missing: referenced in code but not in .env.example
  * - unused: in .env.example but never referenced in code
  * - undocumented: in .env but not in .env.example
+ *
+ * A commented-out assignment in .env.example ("# KEY=" or "#KEY=value")
+ * documents KEY as optional: KEY is neither missing nor undocumented, and
+ * it is never reported as unused.
  * - empty: defined in .env but with no value
  * - secret: an example env file holds a value shaped like a real secret
  */
@@ -71,11 +75,13 @@ export function audit(
   const codeVars = new Set(scan.codeRefs.keys())
   const envVars = primaryEnv?.vars ?? new Map<string, string>()
   const exampleVars = exampleEnv?.vars ?? new Map<string, string>()
+  const commentedVars = exampleEnv?.commented ?? new Set<string>()
+  const documented = (varName: string): boolean => exampleVars.has(varName) || commentedVars.has(varName)
 
   // Missing: referenced in code but not in .env.example
   if (exampleEnv) {
     for (const varName of codeVars) {
-      if (!exampleVars.has(varName)) {
+      if (!documented(varName)) {
         const files = scan.codeRefs.get(varName) || []
         const issue: AuditIssue = {
           type: 'missing',
@@ -94,7 +100,8 @@ export function audit(
     }
   }
 
-  // Unused: in .env.example but never referenced in code
+  // Unused: in .env.example but never referenced in code. Commented-out
+  // assignments are left out: they document optional variables.
   if (exampleEnv) {
     for (const varName of exampleVars.keys()) {
       if (!codeVars.has(varName)) {
@@ -111,7 +118,7 @@ export function audit(
   // Undocumented: in .env but not in .env.example
   if (primaryEnv && exampleEnv) {
     for (const varName of envVars.keys()) {
-      if (!exampleVars.has(varName)) {
+      if (!documented(varName)) {
         issues.push({
           type: 'undocumented',
           variable: varName,

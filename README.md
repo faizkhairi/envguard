@@ -27,6 +27,18 @@ envguard --format sarif > envguard.sarif   # SARIF 2.1.0 for code scanning
 | **EMPTY** | Defined in `.env` but has no value |
 | **SECRET** | `.env.example`, `.env.sample` or `.env.template` holds a value shaped like a real secret |
 
+### Optional variables
+
+A commented-out assignment in the example file documents an optional variable:
+
+```bash
+# Uncomment and fill in to enable GitHub OAuth
+# GITHUB_CLIENT_ID=""
+#STRIPE_SECRET_KEY=
+```
+
+A line counts when it is `#`, optional spaces, then an upper case key followed directly by `=` (the value is optional). Such a key is not reported as MISSING when code references it, nor as UNDOCUMENTED when `.env` defines it. It is never reported as UNUSED either, since an optional variable may be read by a library or by code that is not scanned. Prose comments such as `# Generate with: openssl rand -base64 32` or `# Set PORT to 8080` do not document anything. Commented lines in `.env` itself are ignored, and the `in .env.example` count in the text summary counts only active assignments.
+
 ## Secret values in example files
 
 Example env files are committed, so they should only hold placeholders. envguard checks every `.env.example`, `.env.sample` and `.env.template` in the audited directory and reports a **SECRET** finding when a value:
@@ -61,7 +73,7 @@ To skip a value you know is not a secret, end its line with a comment (a space o
 CACHE_BUSTER=9f2c7a4e1b8d3f6a0c5e9b2d7f4a1c8e # envguard-ignore-secret
 ```
 
-The secret check reads every assignment line of the example files: lowercase keys, lines that start with `export `, every definition of a key that appears more than once, and the full text of a quoted value that spans several lines (or of an unquoted private key header up to its `-----END` line). The MISSING, UNUSED and UNDOCUMENTED checks still use upper case keys and the last definition only.
+The secret check reads every assignment line of the example files: lowercase keys, lines that start with `export `, every definition of a key that appears more than once, the full text of a quoted value that spans several lines (or of an unquoted private key header up to its `-----END` line), and commented-out assignments such as `# API_TOKEN=value`, since a real secret in a comment is still committed (a commented value is read from its own line only). The MISSING, UNUSED and UNDOCUMENTED checks still use upper case keys and the last definition only.
 
 envguard never prints the value it flagged. `.env` itself is not checked, since it is meant to hold real values and should not be committed. To fix a finding, replace the value with a placeholder and rotate the secret if it was real.
 
@@ -101,7 +113,7 @@ Detects env var references across languages and frameworks:
 | `os.environ['VAR']` | Python |
 | `os.getenv('VAR')` | Python |
 | `os.Getenv("VAR")` | Go |
-| `${VAR}` | Docker, YAML, shell |
+| `${VAR}` | Docker Compose, YAML and TOML (read in `.yml`, `.yaml` and `.toml` files only, since `${...}` in JavaScript and TypeScript is template literal syntax) |
 
 ## Scanned File Types
 
