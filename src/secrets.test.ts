@@ -236,3 +236,210 @@ describe('audit: secret issues', () => {
     })
   })
 })
+
+// Assembled at runtime, like the values above. All fake.
+const b64url = (s: string): string => Buffer.from(s).toString('base64url')
+const JWT = [
+  b64url('{"alg":"HS256","typ":"JWT"}'),
+  b64url('{"sub":"42","iat":1700000000}'),
+  'Hq9Zt2Lm7Vb4Xw1Np8Rs3Kd6Yc0Gf5Jj2Ae7Uo9Qi',
+].join('.')
+const SENDGRID_KEY = 'SG' + '.' + 'Kq7Rz2Lm9Vb4Xw1Np8Ts3H' + '.' + 'Yc0Gd5Fj2Ae7Ku9QoBq3Wm6Zr8Lx1Vn4Pt7Hs2Dk9Gf'
+const SLACK_APP = 'xa' + 'pp-1-' + 'A05K9QWERTY-5829301928374-8f3a9c2e7b1d4f6a0c5e9b2d7f4a1c8e'
+// 96 bytes of fixed, varied data, base64 encoded like a key body
+const KEY_BODY_LINES = Buffer.from(Array.from({ length: 96 }, (_, i) => (i * 37 + 11) % 256))
+  .toString('base64')
+  .match(/.{1,64}/g) as string[]
+const PEM_HEADER = '-----BEGIN PRIVATE ' + 'KEY-----'
+const PEM_FOOTER = '-----END PRIVATE ' + 'KEY-----'
+
+// Deterministic pseudo-random generator (mulberry32), so the sample is stable
+function seededRandom(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+describe('detectSecret: name exemptions match whole words', () => {
+  const secretNames = [
+    'SHARED_SECRET',
+    'AZURE_SHARED_ACCESS_KEY',
+    'SHAREPOINT_CLIENT_SECRET',
+    'HMAC_SHA256_SECRET',
+    'COMMITTEE_API_KEY',
+    'REPUBLIC_API_SECRET',
+  ]
+  for (const name of secretNames) {
+    it(`flags a random value under ${name}`, () => {
+      assert.equal(detectSecret(RANDOM_BASE64, name), 'a high-entropy secret')
+    })
+  }
+
+  const publicNames = ['GIT_COMMIT_SHA', 'NEXT_PUBLIC_KEY', 'RECAPTCHA_SITE_KEY', 'SHA', 'COMMIT', 'next_public_key']
+  for (const name of publicNames) {
+    it(`does not apply the entropy rule to ${name}`, () => {
+      assert.equal(detectSecret(RANDOM_BASE64, name), undefined)
+    })
+  }
+})
+
+describe('detectSecret: word-like values and public ids', () => {
+  const wordLike = [
+    '/var/lib/MyApp2/Certificates/ServerBundle/Primary',
+    'Uploads/Production/UserAvatars/2024/Thumbnails',
+    'MyCompanyProdUserUploadsBucketEuWest1',
+  ]
+  for (const value of wordLike) {
+    it(`does not flag ${value}`, () => {
+      assert.equal(isHighEntropySecret(value), false)
+      assert.equal(detectSecret(value, 'STORAGE_LOCATION'), undefined)
+    })
+  }
+
+  it('still flags random 40 character base64 and hex values', () => {
+    assert.equal(detectSecret(RANDOM_BASE64, 'API_SECRET'), 'a high-entropy secret')
+    assert.equal(detectSecret(RANDOM_HEX, 'API_SECRET'), 'a high-entropy secret')
+  })
+
+  it('flags every one of 2000 seeded random 40 character base64 values', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    const next = seededRandom(20261224)
+    let missed = 0
+    for (let n = 0; n < 2000; n++) {
+      let value = ''
+      for (let i = 0; i < 40; i++) value += alphabet[Math.floor(next() * 64)]
+      if (!isHighEntropySecret(value)) missed++
+    }
+    assert.equal(missed, 0)
+  })
+
+  it('skips the entropy rule for a name whose last word is ID, but not the shape rules', () => {
+    assert.equal(detectSecret(RANDOM_BASE64, 'GOOGLE_SHEET_ID'), undefined)
+    assert.equal(detectSecret(AWS_KEY_ID, 'CLIENT_ID'), 'an AWS access key ID')
+    // ID inside another word does not count
+    assert.equal(detectSecret(RANDOM_BASE64, 'IDP_SECRET'), 'a high-entropy secret')
+  })
+})
+
+describe('detectSecret: more token shapes', () => {
+  const positives: Array<[string, string, string]> = [
+    ['SendGrid API key', SENDGRID_KEY, 'a SendGrid API key'],
+    ['Slack app-level token', SLACK_APP, 'a Slack token'],
+    ['JSON Web Token', JWT, 'a JSON Web Token'],
+    ['password in a URL', 'postgres://app:' + 'Vq7mK2pX9wL4' + '@db.internal:5432/app', 'a password in a URL'],
+    ['short password in a URL', 'redis://:' + 'hunter2' + '@cache:6379', 'a password in a URL'],
+  ]
+  for (const [name, value, expected] of positives) {
+    it(`flags ${name}`, () => {
+      assert.equal(detectSecret(value, 'SOME_VALUE'), expected)
+    })
+  }
+
+  const placeholders = [
+    'SG.' + 'x'.repeat(22) + '.' + 'x'.repeat(43),
+    'xa' + 'pp-your-token-here',
+    [b64url('{"alg":"HS256"}'), b64url('{"sub":"42"}'), 'xxxxxxxxxxxx'].join('.'),
+    'postgres://user:password@localhost:5432/app',
+    'postgres://user:pass@localhost:5432/app',
+    'postgres://user:changeme@localhost:5432/app',
+    'postgres://user:<password>@localhost:5432/app',
+    'postgres://user:${DB_PASSWORD}@localhost:5432/app',
+    'postgres://user:xxx@localhost:5432/app',
+    'postgres://user:@localhost:5432/app',
+    'postgres://postgres:postgres@localhost:5432/app',
+  ]
+  for (const value of placeholders) {
+    it(`does not flag ${JSON.stringify(value)}`, () => {
+      assert.equal(detectSecret(value, 'SOME_VALUE'), undefined)
+    })
+  }
+})
+
+describe('detectSecret: private key bodies', () => {
+  it('flags a private key whose body is base64 key material', () => {
+    const value = [PEM_HEADER, ...KEY_BODY_LINES, PEM_FOOTER].join('\n')
+    assert.equal(detectSecret(value), 'a private key')
+  })
+
+  it('does not flag a private key whose body is placeholder text', () => {
+    const value = [PEM_HEADER, 'your key body goes here', PEM_FOOTER].join('\n')
+    assert.equal(detectSecret(value), undefined)
+  })
+})
+
+describe('audit: example file lines the parser does not keep', () => {
+  function secretsIn(content: string): Array<[string, number | undefined]> {
+    const dir = mkdtempSync(join(tmpdir(), 'envguard-lines-'))
+    try {
+      writeFileSync(join(dir, '.env.example'), content)
+      const envFiles = discoverEnvFiles(dir)
+      const result = audit({ codeRefs: new Map() }, undefined, findExampleFile(envFiles))
+      return result.issues.filter((i) => i.type === 'secret').map((i) => [i.variable, i.locations?.[0].line])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('checks lowercase keys without changing the parsed variables', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'envguard-lower-'))
+    try {
+      writeFileSync(join(dir, '.env.example'), `API_URL=https://api.local\ngithub_token=${GITHUB_PAT}\n`)
+      const envFiles = discoverEnvFiles(dir)
+      const result = audit({ codeRefs: new Map() }, undefined, findExampleFile(envFiles))
+      assert.deepEqual(
+        result.issues.filter((i) => i.type === 'secret').map((i) => [i.variable, i.locations?.[0].line]),
+        [['github_token', 2]]
+      )
+      // The missing/unused results still use the parser's key rules
+      assert.equal(result.summary.exampleVars, 1)
+      assert.deepEqual(
+        result.issues.filter((i) => i.type === 'unused').map((i) => i.variable),
+        ['API_URL']
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('checks lines that start with export', () => {
+    assert.deepEqual(secretsIn(`export AWS_ACCESS_KEY_ID=${AWS_KEY_ID}\n`), [['AWS_ACCESS_KEY_ID', 1]])
+  })
+
+  it('checks every duplicate, not only the last definition', () => {
+    assert.deepEqual(secretsIn(`API_SECRET=${RANDOM_BASE64}\nAPI_SECRET=changeme\n`), [['API_SECRET', 1]])
+  })
+
+  it('does not let doubled quotes hide a token', () => {
+    assert.deepEqual(secretsIn(`GITHUB_TOKEN=""${GITHUB_PAT}""\n`), [['GITHUB_TOKEN', 1]])
+  })
+
+  it('reads a quoted multiline private key and flags real key material', () => {
+    const content = ['APP_NAME=demo', `PRIVATE_KEY="${PEM_HEADER}`, ...KEY_BODY_LINES, `${PEM_FOOTER}"`, ''].join('\n')
+    assert.deepEqual(secretsIn(content), [['PRIVATE_KEY', 2]])
+  })
+
+  it('does not flag a quoted multiline private key with a placeholder body', () => {
+    const content = [`PRIVATE_KEY="${PEM_HEADER}`, 'your key body goes here', `${PEM_FOOTER}"`, 'OTHER=1', ''].join('\n')
+    assert.deepEqual(secretsIn(content), [])
+  })
+
+  it('reads an unquoted private key header and its body lines', () => {
+    const real = [`PRIVATE_KEY=${PEM_HEADER}`, ...KEY_BODY_LINES, PEM_FOOTER, ''].join('\n')
+    assert.deepEqual(secretsIn(real), [['PRIVATE_KEY', 1]])
+    const placeholder = [`PRIVATE_KEY=${PEM_HEADER}`, 'your key body goes here', PEM_FOOTER, ''].join('\n')
+    assert.deepEqual(secretsIn(placeholder), [])
+  })
+
+  it('honours envguard-ignore-secret on the first line of a multiline value', () => {
+    const content = [`PRIVATE_KEY="${PEM_HEADER} # envguard-ignore-secret`, ...KEY_BODY_LINES, `${PEM_FOOTER}"`, ''].join('\n')
+    assert.deepEqual(secretsIn(content), [])
+  })
+
+  it('honours envguard-ignore-secret after a tab, and treats a tab before # as a comment', () => {
+    const content = [`IGNORED=${GITHUB_PAT}\t# envguard-ignore-secret`, `NOTED=${RANDOM_BASE64}\t# rotate yearly`, ''].join('\n')
+    assert.deepEqual(secretsIn(content), [['NOTED', 2]])
+  })
+})

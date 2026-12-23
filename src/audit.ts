@@ -139,15 +139,26 @@ export function audit(
   // Secret: an example env file holds a value shaped like a real secret
   const exampleFiles = options.exampleFiles ?? (exampleEnv ? [exampleEnv] : [])
   for (const file of exampleFiles) {
-    for (const [varName, value] of file.vars.entries()) {
-      if (file.ignoreSecret?.has(varName)) continue
-      const kind = detectSecret(value, varName)
+    // Every assignment line when the file was read with them (lowercase
+    // keys, export lines, duplicates, multiline values); otherwise the
+    // parsed variables.
+    const entries =
+      file.assignments ??
+      [...file.vars.entries()].map(([key, value]) => ({
+        key,
+        value,
+        line: file.lines?.get(key),
+        ignoreSecret: file.ignoreSecret?.has(key) ?? false,
+      }))
+    for (const { key, value, line, ignoreSecret } of entries) {
+      if (ignoreSecret) continue
+      const kind = detectSecret(value, key)
       if (kind) {
         issues.push({
           type: 'secret',
-          variable: varName,
+          variable: key,
           detail: `Value in ${file.name} looks like ${kind}; example files should hold placeholders`,
-          locations: envLocation(file, varName),
+          locations: [line === undefined ? { file: file.name } : { file: file.name, line }],
         })
       }
     }

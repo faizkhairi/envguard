@@ -11,7 +11,7 @@ inputs:
     required: false
     default: '.'
   args:
-    description: Extra envguard options, for example --include-builtins.
+    description: Extra envguard options separated by spaces, for example --include-builtins. Must not contain --format or --json.
     required: false
     default: ''
   sarif-file:
@@ -72,12 +72,26 @@ runs:
           cmd=(npx --yes "@faizkhairi/envguard@$version")
         fi
 
+        # Split the extra options on whitespace into words, with globbing off
+        # so a * in args is passed on as is.
+        set -f
+        read -ra extra_args <<< "$ENVGUARD_ARGS"
+        set +f
+
+        # The action owns the output format
+        for arg in ${extra_args[@]+"${extra_args[@]}"}; do
+          case "$arg" in
+            --format | --format=* | --json)
+              echo "::error::The args input must not contain --format or --json: the action always writes SARIF."
+              exit 1
+              ;;
+          esac
+        done
+
         mkdir -p "$(dirname "$ENVGUARD_SARIF_FILE")"
 
         set +e
-        # Word splitting of ENVGUARD_ARGS is intended: it holds CLI options.
-        # shellcheck disable=SC2086
-        "${cmd[@]}" "$ENVGUARD_PATH" --format sarif $ENVGUARD_ARGS > "$ENVGUARD_SARIF_FILE"
+        "${cmd[@]}" "$ENVGUARD_PATH" --format sarif ${extra_args[@]+"${extra_args[@]}"} > "$ENVGUARD_SARIF_FILE"
         code=$?
         set -e
 

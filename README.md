@@ -38,21 +38,30 @@ Example env files are committed, so they should only hold placeholders. envguard
   | AWS access key ID | `AKIA` or `ASIA` followed by 16 upper case letters or digits |
   | GitHub token | `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` followed by 36 or more letters or digits |
   | GitHub fine-grained token | `github_pat_` followed by 22 or more characters |
-  | Slack token | `xoxb-`, `xoxa-`, `xoxp-`, `xoxr-` or `xoxs-` followed by 10 or more characters |
+  | Slack token | `xoxb-`, `xoxa-`, `xoxp-`, `xoxr-`, `xoxs-` or `xapp-` followed by 10 or more characters |
   | Stripe live key | `sk_live_` or `rk_live_` followed by 20 or more letters or digits |
   | Google API key | `AIza` followed by 35 characters |
   | npm token | `npm_` followed by 36 letters or digits |
-  | Private key | a `-----BEGIN ... PRIVATE KEY-----` header |
+  | SendGrid API key | `SG.`, 22 characters, `.`, 43 characters |
+  | JSON Web Token | three `.`-separated base64url parts, the first two starting with `eyJ` |
+  | Private key | a `-----BEGIN ... PRIVATE KEY-----` header followed by base64 key material (a placeholder body such as `your key body goes here` is not flagged) |
+  | Password in a URL | `scheme://user:password@host`, unless the password is empty, the same as the user name, `password`, `passwd`, `pass`, `pwd`, `secret`, `changeme`, a `$VAR` or `${VAR}` reference, or another placeholder such as `<password>` or `xxx` |
 
-- or looks randomly generated: 32 or more characters of letters, digits and `+ / = _ -`, and either hex with at least 3.2 bits of entropy per character, or a mix of upper case, lower case and digits with at least 4.2 bits per character. UUIDs, Stripe publishable keys (`pk_test_`, `pk_live_`) and variables whose name contains `PUBLIC`, `PUBLISHABLE`, `SITE_KEY`, `SHA` or `COMMIT` are not checked by this rule, since they usually hold public identifiers. The token shapes above are still checked for them.
+- or looks randomly generated: 32 or more characters of letters, digits and `+ / = _ -`, and either hex with at least 3.2 bits of entropy per character, or a mix of upper and lower case letters with at least 4.2 bits per character that is not built from words. This rule does not flag:
+  - UUIDs and Stripe publishable keys (`pk_test_`, `pk_live_`);
+  - paths of three or more `/`-separated segments where every segment is a word or a number, such as `Uploads/Production/UserAvatars/2024/Thumbnails`;
+  - values where 85% or more of the letters sit in words of three or more lower case letters (optionally capitalised), such as `MyCompanyProdUserUploadsBucketEuWest1`. Entropy alone cannot tell these apart from random strings: random 32 character strings go as low as 3.9 bits per character, while CamelCase names reach 4.45. Over 500,000 random 40 character base64 strings, the largest share of letters in such words was 0.853, and the rule misses 0.014% of them;
+  - variables whose name says the value is public. Names are matched by whole words, split on `_` and on camelCase: `PUBLIC` or `PUBLISHABLE` anywhere (`NEXT_PUBLIC_KEY`), a name ending in `SITE_KEY` (`RECAPTCHA_SITE_KEY`), or a name whose last word is `SHA` (or `SHA1`, `SHA256`, `SHA384`, `SHA512`), `COMMIT` or `ID` (`GIT_COMMIT_SHA`, `GOOGLE_SHEET_ID`). So `SHARED_SECRET`, `COMMITTEE_API_KEY` and `HMAC_SHA256_SECRET` are still checked. The token shapes above are checked whatever the name.
 
 To keep false positives low, values that look like placeholders are never flagged: empty values, `<...>`, `${...}`, `{{...}}`, runs of `xxx`, `***` or `...`, and values containing `example`, `placeholder`, `changeme`, `replace`, `dummy`, `fake`, `redacted`, `your_` or `_here`, or a sequential run such as `1234567` or `abcdefg`. So `your_api_key_here`, `sk_live_xxxxxxxx` and the AWS documentation key `AKIAIOSFODNN7EXAMPLE` pass. For the token shapes, only the matched token is tested, so a word like `example` elsewhere in a URL does not hide a real token.
 
-To skip a value you know is not a secret, end its line with a comment:
+To skip a value you know is not a secret, end its line with a comment (a space or a tab before the `#`). For a quoted value that spans several lines, the comment can go on its first line or after the closing quote:
 
 ```bash
 CACHE_BUSTER=9f2c7a4e1b8d3f6a0c5e9b2d7f4a1c8e # envguard-ignore-secret
 ```
+
+The secret check reads every assignment line of the example files: lowercase keys, lines that start with `export `, every definition of a key that appears more than once, and the full text of a quoted value that spans several lines (or of an unquoted private key header up to its `-----END` line). The MISSING, UNUSED and UNDOCUMENTED checks still use upper case keys and the last definition only.
 
 envguard never prints the value it flagged. `.env` itself is not checked, since it is meant to hold real values and should not be committed. To fix a finding, replace the value with a placeholder and rotate the secret if it was real.
 
@@ -114,7 +123,9 @@ Detects env var references across languages and frameworks:
 |------|---------|
 | `0` | No issues, or only warnings (UNUSED, UNDOCUMENTED, EMPTY) |
 | `1` | MISSING variables or SECRET values found |
-| `2` | Invalid arguments, for example an unknown `--format` or a directory that does not exist |
+| `2` | An unknown or missing `--format` value, or a directory that does not exist |
+
+Unknown options are ignored, with a warning on stderr; they do not change the exit code.
 
 ## CI Integration
 
@@ -141,7 +152,7 @@ npx @faizkhairi/envguard --format sarif > envguard.sarif
 
 ### GitHub Action
 
-This repository is also a composite GitHub Action. It runs envguard, writes a SARIF file and exposes its path as the `sarif-file` output, ready for `github/codeql-action/upload-sarif`:
+This repository is also a composite GitHub Action. It runs envguard, writes a SARIF file and exposes its path as the `sarif-file` output, ready for `github/codeql-action/upload-sarif`. It needs envguard 1.1.0 or later, so pin it to the v1.1.0 release tag or a later one:
 
 ```yaml
 name: envguard
@@ -182,10 +193,10 @@ Findings then show up under the repository's **Security > Code scanning** tab an
 | Input | Default | Meaning |
 |-------|---------|---------|
 | `path` | `.` | Directory to audit, relative to the workspace |
-| `args` | | Extra envguard options, for example `--include-builtins` |
+| `args` | | Extra envguard options separated by spaces, for example `--include-builtins`. They are passed as separate words without glob expansion. The step fails if they contain `--format` or `--json`, since the action always writes SARIF |
 | `sarif-file` | `envguard.sarif` | Where to write the SARIF file |
 | `fail-on-findings` | `false` | Fail the step when envguard exits `1`. The SARIF file is written first either way |
-| `version` | | envguard version to run from npm. Empty runs the version matching the action's ref. `source` builds and runs the action's own checked-out code |
+| `version` | | envguard version to run from npm. Empty runs the version matching the action's ref. `source` builds and runs the action's own checked-out code. The action needs envguard 1.1.0 or later (the first release with `--format sarif`) |
 
 | Output | Meaning |
 |--------|---------|

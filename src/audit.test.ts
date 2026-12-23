@@ -54,6 +54,36 @@ describe('parseEnvFile', () => {
     }
   })
 
+  it('accepts a closing quote only before the end of the line or a comment', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'envguard-parse-'))
+    try {
+      const file = join(dir, '.env')
+      writeFileSync(
+        file,
+        [
+          "A='it's here'",
+          'B="{"type":"service_account"}"',
+          'D="x" "y"',
+          'KEY="v" # note',
+          'HASH="a # b"',
+          'TAB="v"\t# note',
+          'TAB_PLAIN=value\t# note',
+          '',
+        ].join('\n')
+      )
+      const vars = parseEnvFile(file)
+      assert.equal(vars.get('A'), "it's here")
+      assert.equal(vars.get('B'), '{"type":"service_account"}')
+      assert.equal(vars.get('D'), 'x" "y')
+      assert.equal(vars.get('KEY'), 'v')
+      assert.equal(vars.get('HASH'), 'a # b')
+      assert.equal(vars.get('TAB'), 'v')
+      assert.equal(vars.get('TAB_PLAIN'), 'value')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('records the line of each variable', () => {
     const lines = discoverEnvFiles(FIXTURES).find((f) => f.name === '.env.example')?.lines
     assert.equal(lines?.get('DATABASE_URL'), 1)

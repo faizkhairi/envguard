@@ -21,6 +21,16 @@ function run(args: string[], cwd: string): { status: number | null; stdout: stri
   return { status: res.status, stdout: res.stdout, stderr: res.stderr }
 }
 
+describe('release metadata', () => {
+  it('has the same version in package.json, package-lock.json and the top CHANGELOG heading', () => {
+    const lock = JSON.parse(readFileSync(resolve(__dirname, '../package-lock.json'), 'utf-8'))
+    assert.equal(lock.version, PKG_VERSION)
+    assert.equal(lock.packages[''].version, PKG_VERSION)
+    const changelog = readFileSync(resolve(__dirname, '../CHANGELOG.md'), 'utf-8')
+    assert.equal(/^## (.+)$/m.exec(changelog)?.[1], PKG_VERSION)
+  })
+})
+
 describe('CLI end to end', () => {
   let tmp: string
   let repo: string
@@ -117,6 +127,18 @@ describe('CLI end to end', () => {
     assert.equal(res.status, 2)
     assert.equal(res.stdout, '')
     assert.match(res.stderr, /not a directory: does-not-exist/)
+  })
+
+  it('warns on stderr about an unknown option and keeps the exit code', () => {
+    const dir = join(tmp, 'unknown-option')
+    mkdirSync(dir)
+    const res = run([dir, '--bogus', '-q', '--format', 'json'], tmp)
+    assert.equal(res.status, 0)
+    assert.equal(JSON.parse(res.stdout).summary.missing, 0)
+    assert.equal(
+      res.stderr,
+      'envguard: ignoring unknown option: --bogus\nenvguard: ignoring unknown option: -q\n'
+    )
   })
 
   it('rejects an unknown format with exit code 2', () => {

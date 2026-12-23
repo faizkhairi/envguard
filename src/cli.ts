@@ -19,6 +19,7 @@ function parseArgs(args: string[]): {
   version: boolean
   includeBuiltins: boolean
   error?: string
+  warnings: string[]
 } {
   let dir = '.'
   let format: Format = 'text'
@@ -26,6 +27,7 @@ function parseArgs(args: string[]): {
   let version = false
   let includeBuiltins = false
   let error: string | undefined
+  const warnings: string[] = []
 
   const setFormat = (value: string | undefined): void => {
     if (value !== undefined && (FORMATS as readonly string[]).includes(value)) {
@@ -60,12 +62,14 @@ function parseArgs(args: string[]): {
           setFormat(arg.slice('--format='.length))
         } else if (!arg.startsWith('-')) {
           dir = arg
+        } else {
+          warnings.push(`ignoring unknown option: ${arg}`)
         }
         break
     }
   }
 
-  return { dir, format, help, version, includeBuiltins, error }
+  return { dir, format, help, version, includeBuiltins, error, warnings }
 }
 
 const HELP = `
@@ -97,7 +101,9 @@ const HELP = `
   Exit codes:
     0   No issues (or only warnings)
     1   Missing variables or secret-shaped example values found
-    2   Invalid arguments, or the directory does not exist
+    2   Unknown --format value, or the directory does not exist
+
+  Unknown options are ignored with a warning on stderr.
 `
 
 /**
@@ -126,6 +132,8 @@ function main(): void {
     console.log(VERSION)
     process.exit(0)
   }
+
+  for (const warning of opts.warnings) console.error(`envguard: ${warning}`)
 
   if (opts.error) {
     console.error(`envguard: ${opts.error}`)
