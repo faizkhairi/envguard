@@ -263,6 +263,14 @@ describe('audit: commented-out assignments in example files', () => {
   ].join('\n')
   const ENV = ['GITHUB_CLIENT_ID=abc', 'OPTIONAL_UNUSED=1', 'UNDOC_VAR=1', ''].join('\n')
 
+  it('records only the keys of exact "# KEY=" lines that have no active assignment', () => {
+    withProject({ '.env.example': EXAMPLE + '# NEXTAUTH_SECRET="also commented"\n## DOUBLE_HASH=1\n' }, (dir) => {
+      const example = findExampleFile(discoverEnvFiles(dir))
+      assert.deepEqual([...(example?.commented ?? [])].sort(), ['GITHUB_CLIENT_ID', 'OPTIONAL_UNUSED', 'STRIPE_SECRET_KEY'])
+      assert.deepEqual([...(example?.vars.keys() ?? [])].sort(), ['LEGACY', 'NEXTAUTH_SECRET'])
+    })
+  })
+
   for (const exampleName of ['.env.example', '.env.sample', '.env.template']) {
     it(`counts "# KEY=" lines in ${exampleName} as documented, but not prose comments`, () => {
       withProject({ 'app.ts': APP, '.env': ENV, [exampleName]: EXAMPLE }, (dir) => {

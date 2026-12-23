@@ -196,7 +196,7 @@ describe('audit: secret issues', () => {
     )
   })
 
-  it('checks the values of commented-out assignments, but not prose comments', () => {
+  it('checks the values of commented-out assignments', () => {
     withExampleFiles(
       {
         '.env.example': [

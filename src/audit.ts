@@ -57,12 +57,12 @@ function envLocation(file: EnvFile, varName: string): IssueLocation[] {
  * - missing: referenced in code but not in .env.example
  * - unused: in .env.example but never referenced in code
  * - undocumented: in .env but not in .env.example
+ * - empty: defined in .env but with no value
+ * - secret: an example env file holds a value shaped like a real secret
  *
  * A commented-out assignment in .env.example ("# KEY=" or "#KEY=value")
  * documents KEY as optional: KEY is neither missing nor undocumented, and
  * it is never reported as unused.
- * - empty: defined in .env but with no value
- * - secret: an example env file holds a value shaped like a real secret
  */
 export function audit(
   scan: ScanResult,

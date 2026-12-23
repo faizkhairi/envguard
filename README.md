@@ -37,7 +37,7 @@ A commented-out assignment in the example file documents an optional variable:
 #STRIPE_SECRET_KEY=
 ```
 
-A line counts when it is `#`, optional spaces, then an upper case key followed directly by `=` (the value is optional). Such a key is not reported as MISSING when code references it, nor as UNDOCUMENTED when `.env` defines it. It is never reported as UNUSED either, since an optional variable may be read by a library or by code that is not scanned. Prose comments such as `# Generate with: openssl rand -base64 32` or `# Set PORT to 8080` do not document anything. Commented lines in `.env` itself are ignored, and the `in .env.example` count in the text summary counts only active assignments.
+A line counts when it starts with `#`, optional spaces, then an upper case key followed directly by `=`; the rest of the line, which may be empty, is taken as the value. Such a key is not reported as MISSING when code references it, nor as UNDOCUMENTED when `.env` defines it. It is never reported as UNUSED either, since an optional variable may be read by a library or by code that is not scanned. Prose comments such as `# Generate with: openssl rand -base64 32` or `# Set PORT to 8080` do not document anything. Commented lines in `.env` itself are ignored, and the `in .env.example` count in the text summary counts only active assignments.
 
 ## Secret values in example files
 
