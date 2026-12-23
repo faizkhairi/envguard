@@ -1,0 +1,83 @@
+name: Code scanning
+
+# Runs the envguard action from this checkout. It audits a generated fixture
+# and checks the SARIF it writes, then audits this repository and uploads
+# that SARIF to code scanning.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  envguard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # The fixture's token-shaped values are generated here, never committed.
+      - name: Write the test fixture
+        run: node test/make-fixture.js envguard-fixture
+
+      - name: Run the action on the fixture
+        id: fixture
+        uses: ./
+        with:
+          path: envguard-fixture
+          sarif-file: out/fixture.sarif
+          version: source
+
+      - name: Check the fixture SARIF
+        env:
+          SARIF_FILE: ${{ steps.fixture.outputs.sarif-file }}
+          EXIT_CODE: ${{ steps.fixture.outputs.exit-code }}
+        run: node test/check-action-sarif.js "$SARIF_FILE" "$EXIT_CODE" envguard-fixture
+
+      # Fixture alerts go to code scanning on feature branch pushes only, so
+      # they never show up as alerts on main.
+      - name: Upload the fixture SARIF (feature branches only)
+        if: github.event_name == 'push' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.fixture.outputs.sarif-file }}
+          category: envguard-fixture
+
+      - name: Remove the fixture
+        run: rm -rf envguard-fixture
+
+      # This repository has no env files at its root, so this audit is
+      # expected to find nothing; it proves the upload path end to end.
+      - name: Run the action on this repository
+        id: self
+        uses: ./
+        with:
+          path: .
+          sarif-file: out/envguard.sarif
+          version: source
+          fail-on-findings: 'true'
+
+      - name: Upload SARIF to code scanning
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.self.outputs.sarif-file }}
+          category: envguard

@@ -38,13 +38,24 @@ const BUILTIN_VARS = new Set([
   'npm_lifecycle_event', 'npm_package_name', 'npm_package_version',
 ])
 
+export interface CodeLocation {
+  file: string
+  /** 1-based line of the first reference in this file */
+  line: number
+}
+
 export interface ScanResult {
   /** Env vars referenced in source code, mapped to file locations */
   codeRefs: Map<string, string[]>
+  /** The directory that was scanned */
+  root?: string
+  /** Env vars mapped to the first referencing line in each file */
+  locations?: Map<string, CodeLocation[]>
 }
 
 export function scanDirectory(dir: string, ignoreBuiltins = true): ScanResult {
   const codeRefs = new Map<string, string[]>()
+  const locations = new Map<string, CodeLocation[]>()
 
   function walk(currentDir: string): void {
     let entries: string[]
@@ -69,7 +80,7 @@ export function scanDirectory(dir: string, ignoreBuiltins = true): ScanResult {
       if (stat.isDirectory()) {
         walk(fullPath)
       } else if (stat.isFile() && SCAN_EXTENSIONS.has(extname(entry))) {
-        scanFile(fullPath, codeRefs)
+        scanFile(fullPath, codeRefs, locations)
       }
     }
   }
@@ -79,18 +90,39 @@ export function scanDirectory(dir: string, ignoreBuiltins = true): ScanResult {
   if (ignoreBuiltins) {
     for (const builtin of BUILTIN_VARS) {
       codeRefs.delete(builtin)
+      locations.delete(builtin)
     }
   }
 
-  return { codeRefs }
+  return { codeRefs, root: dir, locations }
 }
 
-function scanFile(filePath: string, refs: Map<string, string[]>): void {
+function lineAt(lineStarts: number[], offset: number): number {
+  let low = 0
+  let high = lineStarts.length - 1
+  while (low < high) {
+    const mid = (low + high + 1) >> 1
+    if (lineStarts[mid] <= offset) low = mid
+    else high = mid - 1
+  }
+  return low + 1
+}
+
+function scanFile(
+  filePath: string,
+  refs: Map<string, string[]>,
+  locations: Map<string, CodeLocation[]>
+): void {
   let content: string
   try {
     content = readFileSync(filePath, 'utf-8')
   } catch {
     return
+  }
+
+  const lineStarts = [0]
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] === '\n') lineStarts.push(i + 1)
   }
 
   for (const pattern of ENV_PATTERNS) {
@@ -107,6 +139,16 @@ function scanFile(filePath: string, refs: Map<string, string[]>): void {
         existing.push(filePath)
       }
       refs.set(varName, existing)
+
+      const line = lineAt(lineStarts, match.index)
+      const locs = locations.get(varName) || []
+      const inFile = locs.find((l) => l.file === filePath)
+      if (!inFile) {
+        locs.push({ file: filePath, line })
+      } else if (line < inFile.line) {
+        inFile.line = line
+      }
+      locations.set(varName, locs)
     }
   }
 }
