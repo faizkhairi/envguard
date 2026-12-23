@@ -182,3 +182,130 @@ describe('audit', () => {
     assert.ok(result.summary.empty >= 1, 'At least 1 empty')
   })
 })
+
+function withProject(files: Record<string, string>, fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'envguard-project-'))
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      writeFileSync(join(dir, name), content)
+    }
+    fn(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe('scanDirectory: ${VAR} references', () => {
+  it('ignores ${VAR} in JavaScript and TypeScript template literals', () => {
+    withProject(
+      {
+        'generated.ts': [
+          'export function check(P: string) {',
+          '  throw new Error(`Field "${P}" used in "having"`)',
+          '}',
+          'export const url = `${API_URL}/users`',
+          '',
+        ].join('\n'),
+        'client.js': 'module.exports = `${API_URL}/health`\n',
+      },
+      (dir) => {
+        assert.deepEqual([...scanDirectory(dir).codeRefs.keys()], [])
+      }
+    )
+  })
+
+  it('still reads process.env in a file that also holds a template literal', () => {
+    withProject({ 'app.ts': 'const base = process.env.REAL_VAR\nexport const u = `${base}/${API_URL}`\n' }, (dir) => {
+      assert.deepEqual([...scanDirectory(dir).codeRefs.keys()], ['REAL_VAR'])
+    })
+  })
+
+  it('still reads ${VAR} in .yml, .yaml and .toml files', () => {
+    withProject(
+      {
+        'docker-compose.yml': ['services:', '  web:', '    environment:', '      - API_URL=${API_URL}', ''].join('\n'),
+        'config.yaml': 'database: ${DB_HOST}\n',
+        'settings.toml': 'redis = "${REDIS_URL}"\n',
+      },
+      (dir) => {
+        const scan = scanDirectory(dir)
+        assert.deepEqual([...scan.codeRefs.keys()].sort(), ['API_URL', 'DB_HOST', 'REDIS_URL'])
+        assert.deepEqual(
+          scan.locations?.get('API_URL')?.map((l) => l.line),
+          [4]
+        )
+      }
+    )
+  })
+})
+
+describe('audit: commented-out assignments in example files', () => {
+  const EXAMPLE = [
+    '# Generate with: openssl rand -base64 32',
+    'NEXTAUTH_SECRET="change-me"',
+    '# Uncomment and fill in to enable GitHub OAuth',
+    '# GITHUB_CLIENT_ID=""',
+    '#STRIPE_SECRET_KEY=',
+    '# OPTIONAL_UNUSED="x"',
+    '# Set TRUSTED_PROXY_COUNT to 1 behind a proxy',
+    '# PROSE_KEY = with spaces is not an assignment',
+    '# lower_case=1',
+    'LEGACY=1',
+    '',
+  ].join('\n')
+  const APP = [
+    'const a = process.env.NEXTAUTH_SECRET',
+    'const b = process.env.GITHUB_CLIENT_ID',
+    'const c = process.env.STRIPE_SECRET_KEY',
+    'const d = process.env.TRUSTED_PROXY_COUNT',
+    'const e = process.env.PROSE_KEY',
+    '',
+  ].join('\n')
+  const ENV = ['GITHUB_CLIENT_ID=abc', 'OPTIONAL_UNUSED=1', 'UNDOC_VAR=1', ''].join('\n')
+
+  it('records only the keys of exact "# KEY=" lines that have no active assignment', () => {
+    withProject({ '.env.example': EXAMPLE + '# NEXTAUTH_SECRET="also commented"\n## DOUBLE_HASH=1\n' }, (dir) => {
+      const example = findExampleFile(discoverEnvFiles(dir))
+      assert.deepEqual([...(example?.commented ?? [])].sort(), ['GITHUB_CLIENT_ID', 'OPTIONAL_UNUSED', 'STRIPE_SECRET_KEY'])
+      assert.deepEqual([...(example?.vars.keys() ?? [])].sort(), ['LEGACY', 'NEXTAUTH_SECRET'])
+    })
+  })
+
+  for (const exampleName of ['.env.example', '.env.sample', '.env.template']) {
+    it(`counts "# KEY=" lines in ${exampleName} as documented, but not prose comments`, () => {
+      withProject({ 'app.ts': APP, '.env': ENV, [exampleName]: EXAMPLE }, (dir) => {
+        const envFiles = discoverEnvFiles(dir)
+        const result = audit(scanDirectory(dir), findPrimaryEnv(envFiles), findExampleFile(envFiles))
+        assert.deepEqual(
+          result.issues.map((i) => [i.type, i.variable]),
+          [
+            ['missing', 'PROSE_KEY'],
+            ['missing', 'TRUSTED_PROXY_COUNT'],
+            ['unused', 'LEGACY'],
+            ['undocumented', 'UNDOC_VAR'],
+          ]
+        )
+        assert.equal(result.summary.missing, 2)
+        assert.equal(result.summary.unused, 1)
+        assert.equal(result.summary.undocumented, 1)
+      })
+    })
+  }
+
+  it('does not count "# KEY=" lines in .env as documentation', () => {
+    withProject(
+      { 'app.ts': 'const x = process.env.ONLY_IN_ENV_COMMENT\n', '.env': '# ONLY_IN_ENV_COMMENT=1\n', '.env.example': 'OTHER=1\n' },
+      (dir) => {
+        const envFiles = discoverEnvFiles(dir)
+        const result = audit(scanDirectory(dir), findPrimaryEnv(envFiles), findExampleFile(envFiles))
+        assert.deepEqual(
+          result.issues.map((i) => [i.type, i.variable]),
+          [
+            ['missing', 'ONLY_IN_ENV_COMMENT'],
+            ['unused', 'OTHER'],
+          ]
+        )
+      }
+    )
+  })
+})

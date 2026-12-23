@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.1.1
+
+### Fixed
+
+- `${VAR}` was read as an env var reference in every scanned file, so a JavaScript or TypeScript template literal such as `` `Field "${P}" used` `` (common in generated code) was reported as a MISSING variable `P`. The `${VAR}` pattern is now read in `.yml`, `.yaml` and `.toml` files only, which keeps Docker Compose coverage. This applies to every other scanned language too: a `${VAR}` inside `.java`, `.kt`, `.rs`, `.rb`, `.go` or `.py` source (for example a Spring `@Value("${DB_URL}")` placeholder) is no longer read as an env var reference.
+- A commented-out assignment in `.env.example`, `.env.sample` or `.env.template` (`# GITHUB_CLIENT_ID=""`, `#STRIPE_SECRET_KEY=`), the usual way to document an optional variable, now documents that key: it is no longer reported as MISSING or UNDOCUMENTED, and it is never reported as UNUSED. A line counts only when it is `#`, optional spaces, then an upper case key followed directly by `=`; prose comments do not count. The SECRET check now also reads the values of commented-out assignments.
+
 ## 1.1.0
 
 ### Added

@@ -196,6 +196,42 @@ describe('audit: secret issues', () => {
     )
   })
 
+  it('checks the values of commented-out assignments', () => {
+    withExampleFiles(
+      {
+        '.env.example': [
+          '# Generate with: openssl rand -base64 32',
+          `# GITHUB_TOKEN="${GITHUB_PAT}"`,
+          `#AWS_ACCESS_KEY_ID=${AWS_KEY_ID} # envguard-ignore-secret`,
+          '# STRIPE_SECRET_KEY=""',
+          `#   export npm_token=${NPM_TOKEN}`,
+          'API_URL=https://api.local',
+          '',
+        ].join('\n'),
+      },
+      (dir) => {
+        const result = audit({ codeRefs: new Map() }, undefined, findExampleFile(discoverEnvFiles(dir)))
+        assert.deepEqual(
+          result.issues
+            .filter((i) => i.type === 'secret')
+            .map((i) => [i.variable, i.detail, i.locations]),
+          [
+            [
+              'GITHUB_TOKEN',
+              'Value in .env.example looks like a GitHub token; example files should hold placeholders',
+              [{ file: '.env.example', line: 2 }],
+            ],
+            [
+              'npm_token',
+              'Value in .env.example looks like an npm access token; example files should hold placeholders',
+              [{ file: '.env.example', line: 5 }],
+            ],
+          ]
+        )
+      }
+    )
+  })
+
   it('flags a quoted secret followed by an inline comment', () => {
     withExampleFiles({ '.env.example': `AWS_SECRET_ACCESS_KEY="${RANDOM_BASE64}" # rotate yearly\n` }, (dir) => {
       const envFiles = discoverEnvFiles(dir)

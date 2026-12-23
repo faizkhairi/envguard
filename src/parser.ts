@@ -15,6 +15,12 @@ export interface EnvFile {
    * duplicate, and the full text of multiline values.
    */
   assignments?: EnvAssignment[]
+  /**
+   * Upper case keys that appear only in commented-out assignments such as
+   * "# KEY=" or "#KEY=value", the usual way to document an optional
+   * variable. Set for example files only.
+   */
+  commented?: Set<string>
 }
 
 export interface EnvAssignment {
@@ -26,7 +32,16 @@ export interface EnvAssignment {
   line: number
   /** The assignment carries a "# envguard-ignore-secret" comment */
   ignoreSecret: boolean
+  /** The assignment is commented out ("# KEY=value") */
+  commented?: boolean
 }
+
+/**
+ * A commented-out assignment: "#", optional spaces or tabs, then an upper
+ * case key followed directly by "=" and an optional value. Prose such as
+ * "# Generate with: openssl rand -base64 32" does not match.
+ */
+const COMMENTED_ASSIGNMENT = /^#[ \t]*([A-Z][A-Z0-9_]*)=/
 
 const EXAMPLE_FILES = new Set(['.env.example', '.env.sample', '.env.template'])
 
@@ -57,16 +72,19 @@ export function parseEnvFileWithLines(filePath: string): {
   vars: Map<string, string>
   lines: Map<string, number>
   ignoreSecret: Set<string>
+  /** Keys found only in commented-out assignments ("# KEY=value") */
+  commented: Set<string>
 } {
   const vars = new Map<string, string>()
   const lineNumbers = new Map<string, number>()
   const ignoreSecret = new Set<string>()
+  const commented = new Set<string>()
 
   let content: string
   try {
     content = readFileSync(filePath, 'utf-8')
   } catch {
-    return { vars, lines: lineNumbers, ignoreSecret }
+    return { vars, lines: lineNumbers, ignoreSecret, commented }
   }
 
   const lines = content.split('\n')
@@ -74,8 +92,13 @@ export function parseEnvFileWithLines(filePath: string): {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim()
 
-    // Skip comments and empty lines
-    if (!line || line.startsWith('#')) continue
+    // Skip comments and empty lines, noting commented-out assignments
+    if (!line) continue
+    if (line.startsWith('#')) {
+      const match = COMMENTED_ASSIGNMENT.exec(line)
+      if (match) commented.add(match[1])
+      continue
+    }
 
     const eqIndex = line.indexOf('=')
     if (eqIndex === -1) continue
@@ -94,7 +117,10 @@ export function parseEnvFileWithLines(filePath: string): {
     }
   }
 
-  return { vars, lines: lineNumbers, ignoreSecret }
+  // A key that is also assigned for real is not "only commented"
+  for (const key of vars.keys()) commented.delete(key)
+
+  return { vars, lines: lineNumbers, ignoreSecret, commented }
 }
 
 const IGNORE_SECRET = /(?:^|\s)#\s*envguard-ignore-secret\b/
@@ -159,15 +185,19 @@ const MAX_MULTILINE = 500
  * keys, lines that start with "export ", and every duplicate. A quoted value
  * with no closing quote on its line runs to the line that closes it, and an
  * unquoted private key header runs to its "-----END" line, so the whole
- * value is checked.
+ * value is checked. A commented-out assignment ("# KEY=value") is read too,
+ * since a real secret in a comment is still committed; its value is read
+ * from that one line only.
  */
 export function readEnvAssignments(content: string): EnvAssignment[] {
   const assignments: EnvAssignment[] = []
   const lines = content.split(/\r?\n/)
 
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index].trim()
-    if (!line || line.startsWith('#')) continue
+    let line = lines[index].trim()
+    if (!line) continue
+    const commented = line.startsWith('#')
+    if (commented) line = line.replace(/^#+[ \t]*/, '')
 
     const body = line.replace(/^export\s+/, '')
     const eqIndex = body.indexOf('=')
@@ -179,6 +209,11 @@ export function readEnvAssignments(content: string): EnvAssignment[] {
     const start = index
     let { value, comment } = splitValue(raw)
     let ignoreSecret = IGNORE_SECRET.test(comment)
+
+    if (commented) {
+      assignments.push({ key, value, line: start + 1, ignoreSecret, commented: true })
+      continue
+    }
 
     const quote = raw[0]
     if ((quote === '"' || quote === "'") && closingQuote(raw, quote, 1) === -1 && !(raw.length > 1 && raw.endsWith(quote))) {
@@ -234,7 +269,10 @@ export function discoverEnvFiles(dir: string): EnvFile[] {
         lines: parsed.lines,
         ignoreSecret: parsed.ignoreSecret,
       }
-      if (EXAMPLE_FILES.has(name)) file.assignments = readEnvFileAssignments(filePath)
+      if (EXAMPLE_FILES.has(name)) {
+        file.assignments = readEnvFileAssignments(filePath)
+        file.commented = parsed.commented
+      }
       found.push(file)
     }
   }
