@@ -5,6 +5,8 @@ export interface EnvFile {
   name: string
   path: string
   vars: Map<string, string>
+  /** 1-based line number of each variable's (last) definition */
+  lines?: Map<string, number>
 }
 
 const ENV_FILES = [
@@ -24,19 +26,30 @@ const ENV_FILES = [
  * Handles comments, empty lines, quotes, and multiline values.
  */
 export function parseEnvFile(filePath: string): Map<string, string> {
+  return parseEnvFileWithLines(filePath).vars
+}
+
+/**
+ * Parse a .env file and also record the line each variable is defined on.
+ */
+export function parseEnvFileWithLines(filePath: string): {
+  vars: Map<string, string>
+  lines: Map<string, number>
+} {
   const vars = new Map<string, string>()
+  const lineNumbers = new Map<string, number>()
 
   let content: string
   try {
     content = readFileSync(filePath, 'utf-8')
   } catch {
-    return vars
+    return { vars, lines: lineNumbers }
   }
 
   const lines = content.split('\n')
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim()
 
     // Skip comments and empty lines
     if (!line || line.startsWith('#')) continue
@@ -63,10 +76,11 @@ export function parseEnvFile(filePath: string): Map<string, string> {
 
     if (/^[A-Z][A-Z0-9_]*$/.test(key)) {
       vars.set(key, value)
+      lineNumbers.set(key, index + 1)
     }
   }
 
-  return vars
+  return { vars, lines: lineNumbers }
 }
 
 /**
@@ -78,10 +92,12 @@ export function discoverEnvFiles(dir: string): EnvFile[] {
   for (const name of ENV_FILES) {
     const filePath = join(dir, name)
     if (existsSync(filePath)) {
+      const parsed = parseEnvFileWithLines(filePath)
       found.push({
         name,
         path: filePath,
-        vars: parseEnvFile(filePath),
+        vars: parsed.vars,
+        lines: parsed.lines,
       })
     }
   }
@@ -89,16 +105,20 @@ export function discoverEnvFiles(dir: string): EnvFile[] {
   return found
 }
 
+const EXAMPLE_FILES = new Set(['.env.example', '.env.sample', '.env.template'])
+
 /**
  * Find the "example" env file (.env.example, .env.sample, .env.template).
  */
 export function findExampleFile(envFiles: EnvFile[]): EnvFile | undefined {
-  return envFiles.find(
-    (f) =>
-      f.name === '.env.example' ||
-      f.name === '.env.sample' ||
-      f.name === '.env.template'
-  )
+  return envFiles.find((f) => EXAMPLE_FILES.has(f.name))
+}
+
+/**
+ * Find every example env file that exists (.env.example, .env.sample, .env.template).
+ */
+export function findExampleFiles(envFiles: EnvFile[]): EnvFile[] {
+  return envFiles.filter((f) => EXAMPLE_FILES.has(f.name))
 }
 
 /**

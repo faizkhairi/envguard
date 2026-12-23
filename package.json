@@ -21,7 +21,10 @@
     "cli",
     "guard",
     "missing-env",
-    "env-example"
+    "env-example",
+    "sarif",
+    "code-scanning",
+    "secrets"
   ],
   "author": "Faiz Khairi <ifaizkhairi@gmail.com>",
   "license": "MIT",

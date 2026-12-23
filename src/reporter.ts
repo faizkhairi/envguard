@@ -11,6 +11,7 @@ const COLORS = {
 }
 
 const ICONS: Record<AuditIssue['type'], string> = {
+  secret: `${COLORS.red}x${COLORS.reset}`,
   missing: `${COLORS.red}x${COLORS.reset}`,
   unused: `${COLORS.yellow}!${COLORS.reset}`,
   undocumented: `${COLORS.cyan}?${COLORS.reset}`,
@@ -18,6 +19,7 @@ const ICONS: Record<AuditIssue['type'], string> = {
 }
 
 const LABELS: Record<AuditIssue['type'], string> = {
+  secret: `${COLORS.red}SECRET${COLORS.reset}`,
   missing: `${COLORS.red}MISSING${COLORS.reset}`,
   unused: `${COLORS.yellow}UNUSED${COLORS.reset}`,
   undocumented: `${COLORS.cyan}UNDOCUMENTED${COLORS.reset}`,
@@ -64,7 +66,7 @@ export function reportText(result: AuditResult): string {
 
   // Footer
   const total = result.issues.length
-  const hasErrors = summary.missing > 0
+  const hasErrors = summary.missing > 0 || summary.secret > 0
   const color = hasErrors ? COLORS.red : COLORS.yellow
   lines.push(`  ${color}${total} issue(s) found${COLORS.reset}`)
   lines.push('')
