@@ -64,6 +64,8 @@ jobs:
       - name: Remove the fixture
         run: rm -rf envguard-fixture
 
+      # This repository has no env files at its root, so this audit is
+      # expected to find nothing; it proves the upload path end to end.
       - name: Run the action on this repository
         id: self
         uses: ./

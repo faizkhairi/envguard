@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 import { dirname, join, relative, resolve, sep } from 'path'
 import { scanDirectory } from './scanner'
 import { discoverEnvFiles, findExampleFile, findExampleFiles, findPrimaryEnv } from './parser'
@@ -97,7 +97,7 @@ const HELP = `
   Exit codes:
     0   No issues (or only warnings)
     1   Missing variables or secret-shaped example values found
-    2   Invalid arguments
+    2   Invalid arguments, or the directory does not exist
 `
 
 /**
@@ -133,6 +133,13 @@ function main(): void {
   }
 
   const targetDir = resolve(opts.dir)
+
+  // A mistyped path must not look like a clean audit (an empty SARIF upload
+  // would close existing code scanning alerts).
+  if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
+    console.error(`envguard: not a directory: ${opts.dir}`)
+    process.exit(2)
+  }
 
   // Scan source files for env var references
   const scanResult = scanDirectory(targetDir, !opts.includeBuiltins)

@@ -8,7 +8,8 @@
  *      private key headers).
  *   2. Long, high-entropy strings that look randomly generated.
  *
- * Values that look like placeholders are never flagged.
+ * Values that look like placeholders are never flagged, and a value can be
+ * skipped with a trailing "# envguard-ignore-secret" comment.
  */
 
 export interface SecretShape {
@@ -123,16 +124,31 @@ export function isHighEntropySecret(value: string): boolean {
   return entropy >= 4.2
 }
 
+// Names of variables that usually hold public, non-secret identifiers. The
+// entropy rule skips them; known token shapes are still checked.
+const PUBLIC_NAME = /PUBLIC|PUBLISHABLE|SITE_KEY|SHA|COMMIT/i
+// Stripe publishable keys are public by design
+const PUBLIC_VALUE = /^pk_(?:test|live)_/
+
 /**
  * Classify a value. Returns a human label for what it looks like (for
  * example "an AWS access key ID"), or undefined when it does not look like
  * a secret. The value itself is never included in the result.
+ *
+ * For known token shapes, only the matched token is tested for placeholder
+ * markers, so a placeholder word elsewhere in the value (for example in a
+ * URL) cannot hide a real token.
  */
-export function detectSecret(value: string): string | undefined {
-  if (isPlaceholder(value)) return undefined
+export function detectSecret(value: string, name = ''): string | undefined {
   for (const shape of SECRET_SHAPES) {
-    if (shape.pattern.test(value)) return shape.label
+    const match = shape.pattern.exec(value)
+    if (!match) continue
+    // A private key header is never a placeholder itself; judge the whole value
+    const candidate = shape.id === 'private-key' ? value : match[0]
+    if (!isPlaceholder(candidate)) return shape.label
   }
+  if (isPlaceholder(value)) return undefined
+  if (PUBLIC_NAME.test(name) || PUBLIC_VALUE.test(value.trim())) return undefined
   if (isHighEntropySecret(value)) return 'a high-entropy secret'
   return undefined
 }

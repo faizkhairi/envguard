@@ -44,9 +44,15 @@ Example env files are committed, so they should only hold placeholders. envguard
   | npm token | `npm_` followed by 36 letters or digits |
   | Private key | a `-----BEGIN ... PRIVATE KEY-----` header |
 
-- or looks randomly generated: 32 or more characters of letters, digits and `+ / = _ -`, and either hex with at least 3.2 bits of entropy per character, or a mix of upper case, lower case and digits with at least 4.2 bits per character. UUIDs are not flagged.
+- or looks randomly generated: 32 or more characters of letters, digits and `+ / = _ -`, and either hex with at least 3.2 bits of entropy per character, or a mix of upper case, lower case and digits with at least 4.2 bits per character. UUIDs, Stripe publishable keys (`pk_test_`, `pk_live_`) and variables whose name contains `PUBLIC`, `PUBLISHABLE`, `SITE_KEY`, `SHA` or `COMMIT` are not checked by this rule, since they usually hold public identifiers. The token shapes above are still checked for them.
 
-To keep false positives low, values that look like placeholders are never flagged: empty values, `<...>`, `${...}`, `{{...}}`, runs of `xxx`, `***` or `...`, and values containing `example`, `placeholder`, `changeme`, `replace`, `dummy`, `fake`, `redacted`, `your_` or `_here`, or a sequential run such as `1234567` or `abcdefg`. So `your_api_key_here`, `sk_live_xxxxxxxx` and the AWS documentation key `AKIAIOSFODNN7EXAMPLE` pass.
+To keep false positives low, values that look like placeholders are never flagged: empty values, `<...>`, `${...}`, `{{...}}`, runs of `xxx`, `***` or `...`, and values containing `example`, `placeholder`, `changeme`, `replace`, `dummy`, `fake`, `redacted`, `your_` or `_here`, or a sequential run such as `1234567` or `abcdefg`. So `your_api_key_here`, `sk_live_xxxxxxxx` and the AWS documentation key `AKIAIOSFODNN7EXAMPLE` pass. For the token shapes, only the matched token is tested, so a word like `example` elsewhere in a URL does not hide a real token.
+
+To skip a value you know is not a secret, end its line with a comment:
+
+```bash
+CACHE_BUSTER=9f2c7a4e1b8d3f6a0c5e9b2d7f4a1c8e # envguard-ignore-secret
+```
 
 envguard never prints the value it flagged. `.env` itself is not checked, since it is meant to hold real values and should not be committed. To fix a finding, replace the value with a placeholder and rotate the secret if it was real.
 
@@ -108,7 +114,7 @@ Detects env var references across languages and frameworks:
 |------|---------|
 | `0` | No issues, or only warnings (UNUSED, UNDOCUMENTED, EMPTY) |
 | `1` | MISSING variables or SECRET values found |
-| `2` | Invalid arguments, for example an unknown `--format` |
+| `2` | Invalid arguments, for example an unknown `--format` or a directory that does not exist |
 
 ## CI Integration
 
@@ -127,7 +133,7 @@ test:env:
 
 ## SARIF and GitHub Code Scanning
 
-`--format sarif` writes a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log to stdout. Each finding kind is a rule (`envguard/secret`, `envguard/missing`, `envguard/unused`, `envguard/undocumented`, `envguard/empty`). Each result has the file and, when known, the line. Paths are relative to the repository root (the nearest parent directory with a `.git` entry), with forward slashes, so no machine paths end up in the file. Levels: SECRET and MISSING are `error`, UNUSED and UNDOCUMENTED are `warning`, EMPTY is `note`. Exit codes are the same as for the other formats.
+`--format sarif` writes a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log to stdout. Each finding kind is a rule (`envguard/secret`, `envguard/missing`, `envguard/unused`, `envguard/undocumented`, `envguard/empty`). Each result has the file and, when known, the line. Paths are relative to the repository root (the nearest parent directory with a `.git` entry), with forward slashes and percent-encoding, so no machine paths end up in the file. Levels: SECRET and MISSING are `error`, UNUSED and UNDOCUMENTED are `warning`, EMPTY is `note`. Exit codes are the same as for the other formats.
 
 ```bash
 npx @faizkhairi/envguard --format sarif > envguard.sarif

@@ -62,7 +62,10 @@ describe('CLI end to end', () => {
       got.map((g: any) => ({ ...g, file: g.file.replace('services/api/', '') })),
       fixture.EXPECTED
     )
-    assert.ok(!res.stdout.includes(tmp), 'absolute path leaked into SARIF')
+    // Check the raw path, its JSON-escaped form (Windows backslashes) and a forward slash form
+    for (const form of [tmp, JSON.stringify(tmp).slice(1, -1), tmp.replace(/\\/g, '/')]) {
+      assert.ok(!res.stdout.includes(form), `absolute path leaked into SARIF: ${form}`)
+    }
     assert.ok(!res.stdout.includes(fixture.FAKE_AWS_ACCESS_KEY_ID), 'secret value leaked into SARIF')
     assert.ok(!res.stdout.includes(fixture.FAKE_GITHUB_TOKEN), 'secret value leaked into SARIF')
     assert.equal(res.stderr, '')
@@ -107,6 +110,13 @@ describe('CLI end to end', () => {
     const clean = run([empty, '--format', 'sarif'], tmp)
     assert.equal(clean.status, 0)
     assert.deepEqual(JSON.parse(clean.stdout).runs[0].results, [])
+  })
+
+  it('exits 2 when the directory does not exist, instead of reporting a clean audit', () => {
+    const res = run(['does-not-exist', '--format', 'sarif'], tmp)
+    assert.equal(res.status, 2)
+    assert.equal(res.stdout, '')
+    assert.match(res.stderr, /not a directory: does-not-exist/)
   })
 
   it('rejects an unknown format with exit code 2', () => {

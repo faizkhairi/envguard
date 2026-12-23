@@ -114,6 +114,24 @@ describe('SARIF output', () => {
     ])
   })
 
+  it('percent-encodes each path segment so special characters stay valid URIs', () => {
+    const result: AuditResult = {
+      issues: [{ type: 'missing', variable: 'A', detail: 'd', locations: [{ file: 'app/[id]/my page#1.ts', line: 2 }] }],
+      summary: { codeVars: 1, envVars: 0, exampleVars: 0, missing: 1, unused: 0, undocumented: 0, empty: 0, secret: 0 },
+    }
+    const loc = (toSARIF(result, { pathPrefix: 'web app' }) as Any).runs[0].results[0].locations[0].physicalLocation
+    assert.equal(loc.artifactLocation.uri, 'web%20app/app/%5Bid%5D/my%20page%231.ts')
+    assert.deepEqual(loc.region, { startLine: 2 })
+  })
+
+  it('gives every rule help text that links to the README', () => {
+    const rules: Any[] = (toSARIF(fixtureResult()) as Any).runs[0].tool.driver.rules
+    for (const rule of rules) {
+      assert.ok(rule.help.text.endsWith(rule.helpUri), rule.id)
+      assert.ok(rule.help.markdown.includes(`(${rule.helpUri})`), rule.id)
+    }
+  })
+
   it('returns an empty results array when there are no issues', () => {
     const result: AuditResult = {
       issues: [],

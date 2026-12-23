@@ -38,6 +38,8 @@ describe('detectSecret: known token shapes', () => {
     ['npm token', NPM_TOKEN, 'an npm access token'],
     ['private key header', PRIVATE_KEY, 'a private key'],
     ['token inside a URL', `https://${GITHUB_PAT}@github.com/o/r.git`, 'a GitHub token'],
+    // A placeholder word elsewhere in the value must not hide a real token
+    ['token in a URL that also says example', `https://${GITHUB_PAT}@github.com/example-org/r.git`, 'a GitHub token'],
   ]
   for (const [name, value, expected] of cases) {
     it(`flags ${name}`, () => {
@@ -115,6 +117,22 @@ describe('detectSecret: placeholders are never flagged', () => {
     assert.equal(detectSecret(value), undefined)
   })
 
+  it('does not flag a Stripe publishable key, which is public by design', () => {
+    const publishable = 'pk' + '_test_' + 'TYooMQauvdEDq54NiTphI7jx'
+    assert.equal(isHighEntropySecret(publishable), true)
+    assert.equal(detectSecret(publishable, 'STRIPE_PUBLISHABLE_KEY'), undefined)
+  })
+
+  it('skips the entropy rule for public-looking names but still checks token shapes', () => {
+    assert.equal(detectSecret(RANDOM_BASE64, 'NEXT_PUBLIC_ANALYTICS_KEY'), undefined)
+    assert.equal(detectSecret(RANDOM_BASE64, 'RECAPTCHA_SITE_KEY'), undefined)
+    assert.equal(detectSecret(RANDOM_HEX, 'BUILD_COMMIT_SHA'), undefined)
+    // Control: the same value under a secret-looking name is flagged
+    assert.equal(detectSecret(RANDOM_BASE64, 'API_SECRET'), 'a high-entropy secret')
+    // Known shapes are flagged whatever the name
+    assert.equal(detectSecret(GITHUB_PAT, 'PUBLIC_GITHUB_TOKEN'), 'a GitHub token')
+  })
+
   it('does not flag a long sequential filler value', () => {
     assert.equal(detectSecret('0123456789abcdef0123456789abcdef'), undefined)
   })
@@ -173,6 +191,38 @@ describe('audit: secret issues', () => {
             ['GITHUB_TOKEN', '.env.sample'],
             ['STRIPE_KEY', '.env.template'],
           ]
+        )
+      }
+    )
+  })
+
+  it('flags a quoted secret followed by an inline comment', () => {
+    withExampleFiles({ '.env.example': `AWS_SECRET_ACCESS_KEY="${RANDOM_BASE64}" # rotate yearly\n` }, (dir) => {
+      const envFiles = discoverEnvFiles(dir)
+      const result = audit({ codeRefs: new Map() }, undefined, findExampleFile(envFiles))
+      assert.deepEqual(
+        result.issues.filter((i) => i.type === 'secret').map((i) => [i.variable, i.locations?.[0].line]),
+        [['AWS_SECRET_ACCESS_KEY', 1]]
+      )
+    })
+  })
+
+  it('skips a value whose line ends with # envguard-ignore-secret', () => {
+    withExampleFiles(
+      {
+        '.env.example': [
+          `SIGNING_KEY=${RANDOM_BASE64} # envguard-ignore-secret`,
+          `QUOTED_KEY="${RANDOM_BASE64}" #envguard-ignore-secret`,
+          `OTHER_KEY=${RANDOM_BASE64} # some other comment`,
+          '',
+        ].join('\n'),
+      },
+      (dir) => {
+        const envFiles = discoverEnvFiles(dir)
+        const result = audit({ codeRefs: new Map() }, undefined, findExampleFile(envFiles))
+        assert.deepEqual(
+          result.issues.filter((i) => i.type === 'secret').map((i) => i.variable),
+          ['OTHER_KEY']
         )
       }
     )

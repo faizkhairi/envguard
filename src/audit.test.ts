@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { resolve } from 'path'
+import { join, resolve } from 'path'
+import { mkdtempSync, writeFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
 import { scanDirectory } from './scanner'
 import { discoverEnvFiles, findExampleFile, findPrimaryEnv, parseEnvFile } from './parser'
 import { audit } from './audit'
@@ -20,6 +22,42 @@ describe('parseEnvFile', () => {
     const vars = parseEnvFile(resolve(FIXTURES, '.env.example'))
     assert.equal(vars.size, 5)
     assert.ok(vars.has('UNUSED_VAR'))
+  })
+
+  it('handles quoted values with inline comments, # inside quotes and escaped quotes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'envguard-parse-'))
+    try {
+      const file = join(dir, '.env')
+      writeFileSync(
+        file,
+        [
+          'QUOTED="abc" # trailing comment',
+          "SINGLE='a # b'",
+          'HASH_INSIDE="a # b"',
+          'ESCAPED="say \\"hi\\"" # c',
+          'PLAIN=value # comment',
+          'NO_SPACE=value#notacomment',
+          'UNTERMINATED="abc',
+          '',
+        ].join('\n')
+      )
+      const vars = parseEnvFile(file)
+      assert.equal(vars.get('QUOTED'), 'abc')
+      assert.equal(vars.get('SINGLE'), 'a # b')
+      assert.equal(vars.get('HASH_INSIDE'), 'a # b')
+      assert.equal(vars.get('ESCAPED'), 'say \\"hi\\"')
+      assert.equal(vars.get('PLAIN'), 'value')
+      assert.equal(vars.get('NO_SPACE'), 'value#notacomment')
+      assert.equal(vars.get('UNTERMINATED'), '"abc')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('records the line of each variable', () => {
+    const lines = discoverEnvFiles(FIXTURES).find((f) => f.name === '.env.example')?.lines
+    assert.equal(lines?.get('DATABASE_URL'), 1)
+    assert.equal(lines?.get('UNUSED_VAR'), 5)
   })
 
   it('returns empty map for non-existent file', () => {

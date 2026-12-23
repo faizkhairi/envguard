@@ -140,7 +140,8 @@ export function audit(
   const exampleFiles = options.exampleFiles ?? (exampleEnv ? [exampleEnv] : [])
   for (const file of exampleFiles) {
     for (const [varName, value] of file.vars.entries()) {
-      const kind = detectSecret(value)
+      if (file.ignoreSecret?.has(varName)) continue
+      const kind = detectSecret(value, varName)
       if (kind) {
         issues.push({
           type: 'secret',

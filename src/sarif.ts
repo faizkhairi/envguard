@@ -76,9 +76,19 @@ export interface SarifOptions {
   pathPrefix?: string
 }
 
+/**
+ * Join the prefix and file into a relative URI reference, with forward
+ * slashes and each segment percent-encoded (so "app/[id]/page.ts" and
+ * paths with spaces stay valid URIs).
+ */
 function joinUri(prefix: string, file: string): string {
   const clean = prefix.replace(/\\/g, '/').replace(/^(?:\.\/)+|^\.$/, '').replace(/\/+$/, '')
-  return clean ? `${clean}/${file}` : file
+  const path = clean ? `${clean}/${file}` : file
+  return path
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/')
 }
 
 /** Build a SARIF 2.1.0 log object for an audit result. */
@@ -92,6 +102,10 @@ export function toSARIF(result: AuditResult, options: SarifOptions = {}): Record
       shortDescription: { text: rule.shortDescription },
       fullDescription: { text: rule.fullDescription },
       helpUri: `${REPO_URL}#${rule.helpAnchor}`,
+      help: {
+        text: `${rule.fullDescription} See ${REPO_URL}#${rule.helpAnchor}`,
+        markdown: `${rule.fullDescription} See the [envguard README](${REPO_URL}#${rule.helpAnchor}).`,
+      },
       defaultConfiguration: { level: rule.level },
     }
     if (rule.security) {
